@@ -431,6 +431,48 @@ class LeRobotCollabDataConfig(DataConfigFactory):
 
 
 @dataclasses.dataclass(frozen=True)
+class LeRobotVLAFDataConfig(DataConfigFactory):
+    """Data config for VLAF hand-guided fixture traces (examples/vlaf/convert_vlaf_data_to_lerobot.py).
+
+    Same cameras and pose layout as collab, without a gripper: state = nib pose, action = the
+    mode 1 servo target, both [x, y, z, qx, qy, qz, qw] in link_base. Delta on xyz only; the
+    quaternion stays absolute (as in LeRobotCollabDataConfig). Prompts come from each episode.
+    """
+
+    @override
+    def create(self, assets_dirs: pathlib.Path, model_config: _model.BaseModelConfig) -> DataConfig:
+        repack_transform = _transforms.Group(
+            inputs=[
+                _transforms.RepackTransform(
+                    {
+                        "observation/mount_image": "mount_image",
+                        "observation/gripper_image": "gripper_image",
+                        "observation/state": "state",
+                        "actions": "actions",
+                        "prompt": "prompt",
+                    }
+                )
+            ]
+        )
+        data_transforms = _transforms.Group(
+            inputs=[collab_policy.CollabInputs(model_type=model_config.model_type)],
+            outputs=[collab_policy.CollabOutputs(action_dim=7)],
+        )
+        # True for dims 0-2 (xyz delta), False for the 4 quaternion dims.
+        delta_action_mask = _transforms.make_bool_mask(3, -4)
+        data_transforms = data_transforms.push(
+            inputs=[_transforms.DeltaActions(delta_action_mask)],
+            outputs=[_transforms.AbsoluteActions(delta_action_mask)],
+        )
+        return dataclasses.replace(
+            self.create_base_config(assets_dirs, model_config),
+            repack_transforms=repack_transform,
+            data_transforms=data_transforms,
+            model_transforms=ModelTransformFactory()(model_config),
+        )
+
+
+@dataclasses.dataclass(frozen=True)
 class RLDSDroidDataConfig(DataConfigFactory):
     """
     Config for training on DROID, using RLDS data format (for efficient training on larger datasets).
@@ -1204,6 +1246,27 @@ _CONFIGS = [
         weight_loader=weight_loaders.CheckpointWeightLoader("gs://openpi-assets/checkpoints/pi05_base/params"),
         num_train_steps=25000,
         save_interval=25000,
+    ),
+    #
+    # VLAF phase 1: hand-guided traces over virtual fixtures, images + language only (no force).
+    # Data: examples/vlaf (local/vlaf). Full fine-tune from pi05_base; 16 steps at 15 Hz = ~1 s chunks.
+    # Pilot on a first session: --num-train-steps 3000 with a dataset converted to local/vlaf_pilot
+    # (pass --data.repo-id local/vlaf_pilot).
+    #
+    TrainConfig(
+        name="pi05_vlaf",
+        project_name="VLAF",
+        wandb_entity="RT2-DIFFUSE",
+        wandb_group="OpenPI (VLAF phase 1)",
+        wandb_tags=("openpi", "vlaf", "pi05", "phase1"),
+        model=pi0_config.Pi0Config(pi05=True, action_dim=32, action_horizon=16),
+        data=LeRobotVLAFDataConfig(
+            repo_id="local/vlaf",
+            base_config=DataConfig(prompt_from_task=True),
+        ),
+        weight_loader=weight_loaders.CheckpointWeightLoader("gs://openpi-assets/checkpoints/pi05_base/params"),
+        num_train_steps=20000,
+        save_interval=5000,
     ),
     TrainConfig(
         name="pi05_paper_ready_handover_padded",
