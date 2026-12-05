@@ -1268,6 +1268,29 @@ _CONFIGS = [
         num_train_steps=20000,
         save_interval=5000,
     ),
+    #
+    # VLAF phase-1 dataset ablation (examples/vlaf/convert_vlaf_variants.py): same recipe as
+    # pi05_vlaf, one config per dataset so norm stats, checkpoints and W&B runs stay separate.
+    #   d0 full episode | d1 drawing only | d2 full episode, prompt per phase
+    #
+    *[
+        TrainConfig(
+            name=f"pi05_vlaf_{variant}",
+            project_name="VLAF",
+            wandb_entity="RT2-DIFFUSE",
+            wandb_group="OpenPI (VLAF phase 1)",
+            wandb_tags=("openpi", "vlaf", "pi05", "phase1", variant),
+            model=pi0_config.Pi0Config(pi05=True, action_dim=32, action_horizon=16),
+            data=LeRobotVLAFDataConfig(
+                repo_id=f"local/vlaf_{variant}",
+                base_config=DataConfig(prompt_from_task=True),
+            ),
+            weight_loader=weight_loaders.CheckpointWeightLoader("gs://openpi-assets/checkpoints/pi05_base/params"),
+            num_train_steps=20000,
+            save_interval=5000,
+        )
+        for variant in ("d0", "d1", "d2")
+    ],
     TrainConfig(
         name="pi05_paper_ready_handover_padded",
         project_name="Paper Ready Handover",
